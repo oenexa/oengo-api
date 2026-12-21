@@ -53,3 +53,7 @@ go test -v ./...
 | `GET` | `/api/wallet/:userId` | Double-entry digital balance & coin rewards |
 | `POST` | `/api/orders/confirm-pickup`| Courier scans package barcode at restaurant counter |
 | `POST` | `/api/orders/confirm-delivery`| Courier scans customer barcode or enters PIN |
+
+## Documentation
+- [Documentation Index](docs/README.md)
+- [Architecture & Operations Baseline](docs/ARCHITECTURE.md)
