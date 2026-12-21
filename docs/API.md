@@ -1,4 +1,4 @@
-﻿# API Specification: oengo-api
+# API Specification: oengo-api
 
 > **Synchronous Protocol:** REST (OpenAPI 3.1) / gRPC (HTTP/2)  
 > **Base Path:** /v1  
