@@ -10,7 +10,7 @@ The official, pure backend engine, REST API, WebSocket hub, and Go WASM smart co
 * **Client Companion**: The frontend UI is housed separately in the [`oengo-web`](../oengo-web) repository.
 * **Underlying Blockchain**: Connects to the OENEXA Layer-1 node (`http://oenexa-node:8545`) via JSON-RPC.
 
-For in-depth architectural patterns, double-entry ledger equations, and directory guidelines, see **[BACKEND_ARCHITECTURE.md](./BACKEND_ARCHITECTURE.md)**.
+For in-depth architectural patterns, double-entry ledger equations, and feature engineering notes, see **[`docs/architecture/BACKEND_ARCHITECTURE.md`](./docs/architecture/BACKEND_ARCHITECTURE.md)** and **[`docs/README.md`](./docs/README.md)**.
 
 ---
 
