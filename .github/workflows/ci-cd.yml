@@ -2,6 +2,11 @@ name: OENGO API CI/CD
 
 on:
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Deploy the reviewed main commit to the existing production service'
+        type: boolean
+        default: false
   push:
     branches: [ main, develop ]
   pull_request:
@@ -9,7 +14,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -34,12 +39,14 @@ jobs:
         run: go test -v ./...
 
   build-and-push:
+    outputs:
+      image_digest: ${{ steps.publish.outputs.digest }}
     needs: quality-and-tests
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy)
     steps:
       - uses: actions/checkout@v4
 
@@ -51,6 +58,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push OENGO API Image
+        id: publish
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -60,41 +68,53 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
+    name: Deploy existing oengo-api service (manual only)
     needs: build-and-push
     runs-on: ubuntu-24.04
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy
+    environment: production
+    concurrency:
+      group: oengo-api-production
+      cancel-in-progress: false
     steps:
-      - name: Deploy to VPS
+      - name: Require authorized deployment configuration
+        env:
+          SSH_HOST: ${{ secrets.SERVER_HOST }}
+          SSH_USER: ${{ secrets.SERVER_USER }}
+          SSH_FINGERPRINT: ${{ secrets.SERVER_SSH_FINGERPRINT }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+        run: |
+          set -eu
+          : "${SSH_HOST:?Configure SERVER_HOST in the production environment}"
+          : "${SSH_USER:?Configure SERVER_USER in the production environment}"
+          : "${SSH_FINGERPRINT:?Configure SERVER_SSH_FINGERPRINT in the production environment}"
+          : "${SSH_KEY:?Configure SERVER_SSH_KEY in the production environment}"
+
+      - name: Deploy reviewed image to existing service
         uses: appleboy/ssh-action@v1.2.5
         env:
-          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
-        if: env.SSH_KEY != ''
+          DEPLOY_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.build-and-push.outputs.image_digest }}
         with:
-          host: ${{ secrets.SERVER_HOST || '62.210.92.60' }}
-          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
+          fingerprint: ${{ secrets.SERVER_SSH_FINGERPRINT }}
           port: 22
           timeout: 60s
           command_timeout: 10m
+          envs: DEPLOY_IMAGE
           script: |
-            set -e
-            echo "Deploying OENGO API on VPS (62.210.92.60)..."
-            if [ -d "/opt/oenexa/src/oengo-api" ]; then
-              cd /opt/oenexa/src/oengo-api
-              git fetch origin main
-              git reset --hard origin/main
-            fi
-            cd /opt/oenexa
-            if docker compose config --services | grep -qx "oengo-api"; then
-              docker compose build oengo-api
-              docker compose up -d --no-deps oengo-api
-              docker compose ps oengo-api
-            else
-              echo "oengo-api service not enabled in /opt/oenexa/docker-compose.yml; source synced only."
-            fi
-
-      - name: Report missing SSH secret
-        env:
-          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
-        if: env.SSH_KEY == ''
-        run: echo "::warning::SERVER_SSH_KEY secret is not configured in this repository. Skipping automatic SSH deployment to VPS."
+            set -eu
+            case "$DEPLOY_IMAGE" in
+              ghcr.io/oenexa/oengo-api@sha256:*) ;;
+              *) echo "Invalid reviewed image digest"; exit 1 ;;
+            esac
+            cd /opt/oenexa/services/oengo-api
+            test -f docker-compose.yml
+            docker compose -p oengo-api config -q
+            docker compose -p oengo-api config --services | grep -Fx "oengo-api"
+            docker compose -p oengo-api ps --status running --services | grep -Fx "oengo-api"
+            test "$(docker compose -p oengo-api config --images oengo-api)" = "$DEPLOY_IMAGE"
+            docker compose -p oengo-api pull oengo-api
+            docker compose -p oengo-api up -d --no-deps --no-build --wait --wait-timeout 120 oengo-api
+            docker compose -p oengo-api ps oengo-api
